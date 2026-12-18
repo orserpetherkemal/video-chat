@@ -1,0 +1,1318 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hızlı Video Chat — Tek Link ile Görüntülü Görüşme</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    .mirror { transform: scaleX(-1); }
+    .chat-scroll::-webkit-scrollbar { width: 6px; }
+    .chat-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 999px; }
+    .pulse-dot { animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+    @keyframes giftFloat {
+      0% { transform: translate(-50%, 0) scale(0.7) rotate(0deg); opacity: 0; }
+      15% { opacity: 1; transform: translate(calc(-50% + var(--drift, 0px) * 0.25), -20px) scale(1.15) rotate(-8deg); }
+      70% { opacity: 1; }
+      100% { transform: translate(calc(-50% + var(--drift, 0px)), -260px) scale(1.35) rotate(14deg); opacity: 0; }
+    }
+    .gift-particle {
+      position: absolute;
+      bottom: 12px;
+      pointer-events: none;
+      user-select: none;
+      will-change: transform, opacity;
+      animation: giftFloat var(--dur, 2.2s) ease-out forwards;
+      filter: drop-shadow(0 4px 10px rgba(0,0,0,0.45));
+    }
+    @keyframes bannerPop {
+      0% { transform: translate(-50%, -14px) scale(0.92); opacity: 0; }
+      15% { transform: translate(-50%, 0) scale(1); opacity: 1; }
+      80% { transform: translate(-50%, 0) scale(1); opacity: 1; }
+      100% { transform: translate(-50%, -10px) scale(0.96); opacity: 0; }
+    }
+    .gift-banner-anim {
+      animation: bannerPop 2.4s ease forwards;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
+
+  <!-- Giriş Ekranı (Sadece 2 Tanımlı Hesap) -->
+  <div id="loginGate" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 backdrop-blur-md p-4">
+    <div class="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl flex flex-col gap-5">
+      <div class="flex flex-col items-center text-center gap-2">
+        <div class="w-12 h-12 rounded-2xl bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-600/25">
+          <i data-lucide="video" class="w-6 h-6 text-white"></i>
+        </div>
+        <h2 class="text-lg font-semibold text-white tracking-tight">Giriş Yap</h2>
+        <p id="loginSubtitle" class="text-xs text-slate-400">Devam etmek için kullanıcı adı ve şifrenizi girin.</p>
+      </div>
+
+      <div id="pendingRoomBanner" class="hidden text-xs text-emerald-200 bg-emerald-500/10 border border-emerald-500/35 rounded-xl px-3 py-2 text-center">
+        Davet algılandı: <strong id="pendingRoomCodeLabel" class="font-mono"></strong><br />
+        <span class="text-[11px] text-emerald-300/90">Giriş yapınca otomatik bağlanacaksınız.</span>
+      </div>
+
+      <form id="loginForm" class="flex flex-col gap-3.5" autocomplete="off">
+        <div class="flex flex-col gap-1.5">
+          <label for="loginName" class="text-xs font-medium text-slate-300">Kullanıcı Adı (Name)</label>
+          <input id="loginName" type="text" required placeholder="Kullanıcı adınız"
+            class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition" />
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <label for="loginPassword" class="text-xs font-medium text-slate-300">Şifre (Password)</label>
+          <div class="relative">
+            <input id="loginPassword" type="password" required placeholder="Şifreniz"
+              class="w-full rounded-xl bg-slate-950 border border-slate-700 px-3.5 py-2.5 pr-10 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 transition" />
+            <button id="togglePassBtn" type="button" title="Şifreyi göster/gizle"
+              class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 transition">
+              <i data-lucide="eye" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <p id="loginError" class="hidden text-xs text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2 text-center"></p>
+
+        <button id="loginSubmitBtn" type="submit"
+          class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition shadow-lg shadow-indigo-600/20 mt-1">
+          Giriş Yap
+        </button>
+      </form>
+
+      <p class="text-[11px] text-slate-500 text-center leading-relaxed">
+        Hesap oluşturma kapalıdır. Yalnızca tanımlı 2 hesap giriş yapabilir.
+      </p>
+    </div>
+  </div>
+
+  <!-- Üst Çubuk -->
+  <header class="border-b border-slate-800/80 bg-slate-900/70 backdrop-blur px-4 py-3 sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center shrink-0 shadow-lg shadow-indigo-600/20">
+          <i data-lucide="video" class="w-5 h-5 text-white"></i>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-sm sm:text-base font-semibold tracking-tight truncate">Hızlı Video Chat</h1>
+          <p class="text-xs text-slate-400 truncate">Tek Link ile Otomatik P2P Görüntülü Görüşme</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <span id="statusBadge" class="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+          <span id="statusDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <span id="statusText">Hazır</span>
+        </span>
+        <span id="currentUserBadge" class="hidden items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-indigo-500/15 text-indigo-200 border border-indigo-500/30">
+          <i data-lucide="user" class="w-3.5 h-3.5"></i>
+          <span id="currentUserName"></span>
+        </span>
+        <button id="logoutBtn" type="button" title="Çıkış Yap"
+          class="hidden items-center gap-1 text-xs font-medium px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600/25 hover:text-rose-200 hover:border-rose-500/40 border border-slate-700 transition">
+          <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">Çıkış</span>
+        </button>
+        <button id="downloadSelfBtn" type="button" title="Bu HTML dosyasını indir"
+          class="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 transition">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">İndir (.html)</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Ana İçerik -->
+  <main class="flex-1 max-w-6xl w-full mx-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+    <!-- Sol: Video Alanı -->
+    <section class="lg:col-span-8 flex flex-col gap-3">
+      <div class="relative bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden aspect-video shadow-2xl">
+        <!-- Karşı Taraf Video -->
+        <video id="remoteVideo" autoplay playsinline class="w-full h-full object-cover bg-slate-900"></video>
+
+        <!-- Bağlantı Bekleme Placeholder -->
+        <div id="remotePlaceholder" class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/50">
+          <div class="w-16 h-16 rounded-2xl bg-slate-800/80 border border-slate-700 flex items-center justify-center mb-3">
+            <i data-lucide="users" class="w-8 h-8 text-indigo-400"></i>
+          </div>
+          <p class="text-base font-semibold text-slate-100">Karşı taraf bekleniyor</p>
+          <p class="text-xs sm:text-sm text-slate-400 max-w-sm mt-1">
+            Sağdaki panelden <strong>Oda Oluştur</strong> deyip linki veya kısa oda kodunu paylaşın; karşı taraf girdiğinde görüşme otomatik başlar.
+          </p>
+        </div>
+
+        <!-- Kendi Kameramız (PiP) -->
+        <div class="absolute bottom-3 right-3 w-28 sm:w-44 aspect-video rounded-xl overflow-hidden bg-slate-950 border-2 border-slate-700/80 shadow-xl z-10">
+          <video id="localVideo" autoplay muted playsinline class="w-full h-full object-cover mirror"></video>
+          <div id="localPlaceholder" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-900 text-slate-400 text-[11px] gap-1">
+            <i data-lucide="camera-off" class="w-4 h-4"></i>
+            <span>Kamera Kapalı</span>
+          </div>
+          <span class="absolute bottom-1 left-1.5 text-[10px] font-medium bg-black/60 px-1.5 py-0.5 rounded text-white">Sen</span>
+        </div>
+
+        <!-- Çiçek Hediye Animasyon Katmanı -->
+        <div id="giftOverlay" class="absolute inset-0 pointer-events-none overflow-hidden z-20"></div>
+        <div id="giftBannerWrap" class="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30"></div>
+
+        <!-- Süre Sayacı -->
+        <div id="callTimer" class="hidden absolute top-3 left-3 text-xs font-mono bg-black/60 backdrop-blur px-2.5 py-1 rounded-full border border-white/10 text-emerald-300 z-20">
+          00:00
+        </div>
+      </div>
+
+      <!-- Kontrol Çubuğu -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-wrap items-center justify-center gap-2 sm:gap-3">
+        <button id="startCamBtn" type="button"
+          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition shadow-lg shadow-indigo-600/20">
+          <i data-lucide="video" class="w-4 h-4"></i>
+          <span>Kamerayı Başlat</span>
+        </button>
+
+        <button id="toggleMicBtn" type="button" disabled
+          class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-sm font-medium transition border border-slate-700">
+          <i data-lucide="mic" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Mikrofon</span>
+        </button>
+
+        <button id="toggleCamBtn" type="button" disabled
+          class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-sm font-medium transition border border-slate-700">
+          <i data-lucide="camera" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Kamera</span>
+        </button>
+
+        <button id="shareScreenBtn" type="button" disabled
+          class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-sm font-medium transition border border-slate-700">
+          <i data-lucide="monitor-up" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Ekran Paylaş</span>
+        </button>
+
+        <button id="hangupBtn" type="button" disabled
+          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium transition">
+          <i data-lucide="phone-off" class="w-4 h-4"></i>
+          <span>Bitir</span>
+        </button>
+      </div>
+
+      <!-- Kamera & Mikrofon İzin Durumu Paneli -->
+      <div id="permPanel" class="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-col gap-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <i data-lucide="shield-check" class="w-4 h-4 text-sky-400 shrink-0"></i>
+            <span class="text-xs font-semibold text-slate-200">Kamera ve Mikrofon İzinleri</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span id="camPermBadge" class="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">Kamera: Kontrol ediliyor</span>
+            <span id="micPermBadge" class="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">Mikrofon: Kontrol ediliyor</span>
+            <button id="checkPermBtn" type="button" title="İzin durumunu yenile"
+              class="text-[11px] font-medium px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">
+              Yenile
+            </button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <button id="askCamOnlyBtn" type="button"
+            class="py-2 px-3 rounded-xl bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-sky-200 text-xs font-medium flex items-center justify-center gap-1.5 transition">
+            <i data-lucide="camera" class="w-3.5 h-3.5"></i>
+            <span>Kamera İzni İste</span>
+          </button>
+          <button id="askMicOnlyBtn" type="button"
+            class="py-2 px-3 rounded-xl bg-teal-600/20 hover:bg-teal-600/35 border border-teal-500/40 text-teal-200 text-xs font-medium flex items-center justify-center gap-1.5 transition">
+            <i data-lucide="mic" class="w-3.5 h-3.5"></i>
+            <span>Mikrofon İzni İste</span>
+          </button>
+        </div>
+        <div id="permHelpBox" class="hidden text-[11px] text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2 leading-relaxed"></div>
+      </div>
+
+      <!-- Çiçek Hediye Barı (4 Ayrı Tür) -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div class="flex items-center gap-2 px-1">
+          <i data-lucide="gift" class="w-4 h-4 text-pink-400 shrink-0"></i>
+          <span class="text-xs font-semibold text-slate-200">Çiçek Hediye Gönder</span>
+        </div>
+        <div class="grid grid-cols-4 gap-2 flex-1 sm:max-w-md">
+          <button id="giftRoseBtn" type="button" data-gift="rose"
+            class="gift-btn flex flex-col items-center justify-center gap-0.5 py-2 px-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/25 border border-rose-500/30 active:scale-95 transition">
+            <span class="text-xl leading-none" aria-hidden="true">🌹</span>
+            <span class="text-[11px] font-medium text-rose-200">Gül</span>
+          </button>
+          <button id="giftTulipBtn" type="button" data-gift="tulip"
+            class="gift-btn flex flex-col items-center justify-center gap-0.5 py-2 px-2 rounded-xl bg-pink-500/10 hover:bg-pink-500/25 border border-pink-500/30 active:scale-95 transition">
+            <span class="text-xl leading-none" aria-hidden="true">🌷</span>
+            <span class="text-[11px] font-medium text-pink-200">Lale</span>
+          </button>
+          <button id="giftDaisyBtn" type="button" data-gift="daisy"
+            class="gift-btn flex flex-col items-center justify-center gap-0.5 py-2 px-2 rounded-xl bg-amber-400/10 hover:bg-amber-400/25 border border-amber-400/30 active:scale-95 transition">
+            <span class="text-xl leading-none" aria-hidden="true">🌼</span>
+            <span class="text-[11px] font-medium text-amber-200">Papatya</span>
+          </button>
+          <button id="giftSunflowerBtn" type="button" data-gift="sunflower"
+            class="gift-btn flex flex-col items-center justify-center gap-0.5 py-2 px-2 rounded-xl bg-yellow-500/10 hover:bg-yellow-500/25 border border-yellow-500/30 active:scale-95 transition">
+            <span class="text-xl leading-none" aria-hidden="true">🌻</span>
+            <span class="text-[11px] font-medium text-yellow-200">Ayçiçeği</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sağ: Oda Sistemi & Sohbet -->
+    <aside class="lg:col-span-4 flex flex-col gap-3">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex flex-col flex-1">
+        <div class="grid grid-cols-2 border-b border-slate-800">
+          <button id="tabConnect" type="button"
+            class="py-3 text-sm font-semibold text-indigo-400 border-b-2 border-indigo-500 bg-slate-900 flex items-center justify-center gap-1.5 transition">
+            <i data-lucide="link-2" class="w-4 h-4"></i>
+            <span>Oda Bağlantısı</span>
+          </button>
+          <button id="tabChat" type="button"
+            class="py-3 text-sm font-medium text-slate-400 hover:text-slate-200 border-b-2 border-transparent flex items-center justify-center gap-1.5 transition relative">
+            <i data-lucide="message-square" class="w-4 h-4"></i>
+            <span>Mesajlar</span>
+            <span id="unreadBadge" class="hidden absolute top-2 right-5 w-2 h-2 rounded-full bg-rose-500"></span>
+          </button>
+        </div>
+
+        <!-- Tek Adımlık Oda Sekmesi -->
+        <div id="panelConnect" class="p-4 flex flex-col gap-4 overflow-y-auto">
+
+          <!-- Oda Oluştur (Admin / Ev Sahibi) -->
+          <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 flex flex-col gap-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold uppercase tracking-wide text-indigo-400">Oda Oluştur</span>
+              <span class="text-[11px] text-slate-400">Tek Tık</span>
+            </div>
+            <p class="text-[11px] text-slate-400 leading-relaxed">
+              Odayı açtığınızda kısa bir oda kodu ve link üretilir. Karşı taraf girdiğinde kod yapıştırmaya gerek kalmadan otomatik bağlanır.
+            </p>
+            <button id="createRoomBtn" type="button"
+              class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition flex items-center justify-center gap-1.5 shadow-lg shadow-indigo-600/20">
+              <i data-lucide="plus-circle" class="w-4 h-4"></i>
+              <span>Oda Oluştur ve Link Üret</span>
+            </button>
+
+            <div id="roomInfoWrap" class="hidden flex-col gap-2.5 pt-1">
+              <div class="flex items-center justify-between bg-slate-900 border border-slate-700 rounded-lg px-3 py-2">
+                <span class="text-[11px] text-slate-400">Oda Kodu</span>
+                <span id="createdRoomCode" class="text-sm font-mono font-bold text-emerald-300 tracking-wider"></span>
+              </div>
+
+              <div class="flex flex-col gap-1">
+                <label for="roomLinkOutput" class="text-[11px] text-slate-400">Paylaşılacak Link / Kod:</label>
+                <input id="roomLinkOutput" type="text" readonly
+                  class="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-2 text-[11px] font-mono text-slate-200 focus:outline-none" />
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <button id="copyRoomLinkBtn" type="button"
+                  class="py-2 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium flex items-center justify-center gap-1.5 transition">
+                  <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                  <span>Linki Kopyala</span>
+                </button>
+                <button id="qrRoomBtn" type="button"
+                  class="py-2 px-2 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-indigo-200 text-xs font-medium flex items-center justify-center gap-1.5 transition">
+                  <i data-lucide="qr-code" class="w-3.5 h-3.5"></i>
+                  <span>QR Göster</span>
+                </button>
+              </div>
+              <p class="text-[11px] text-emerald-300/90 text-center">
+                Karşı tarafın bağlanması bekleniyor...
+              </p>
+            </div>
+          </div>
+
+          <!-- Odaya Katıl (Misafir) -->
+          <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 flex flex-col gap-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold uppercase tracking-wide text-emerald-400">Odaya Katıl</span>
+              <span class="text-[11px] text-slate-400">Otomatik Bağlan</span>
+            </div>
+            <input id="joinRoomInput" type="text" placeholder="Oda kodunu veya linkini girin (ör. ODA-7F4K9X)"
+              class="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-2.5 text-xs font-mono text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500" />
+            <button id="joinRoomBtn" type="button"
+              class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium transition flex items-center justify-center gap-1.5">
+              <i data-lucide="log-in" class="w-4 h-4"></i>
+              <span>Odaya Bağlan</span>
+            </button>
+          </div>
+
+          <!-- Durum / Bilgi Notu -->
+          <div class="bg-slate-950/40 border border-slate-800/80 rounded-xl p-3 text-[11px] text-slate-400 leading-relaxed space-y-1.5">
+            <p><strong class="text-slate-200">Nasıl çalışır?</strong> 3 turlu kod kopyalama kaldırıldı. Oda oluşturduğunuzda tek bir kısa kod ve link üretilir; PeerJS aracılığıyla iki cihaz otomatik eşleşir.</p>
+            <p><strong class="text-slate-200">Gerçek link için:</strong> Bu tek `.html` dosyasını Netlify Drop veya GitHub Pages'e yüklediğinizde karşı taraf linke tıklar, giriş yapar ve doğrudan odaya düşer.</p>
+          </div>
+        </div>
+
+        <!-- Mesajlar Sekmesi -->
+        <div id="panelChat" class="hidden flex-col flex-1 min-h-[340px]">
+          <div id="chatMessages" class="chat-scroll flex-1 p-4 space-y-2.5 overflow-y-auto max-h-[420px]">
+            <div class="text-center text-xs text-slate-500 py-6">
+              Bağlantı kurulduğunda anlık metin mesajlaşma burada aktif olur.
+            </div>
+          </div>
+          <form id="chatForm" class="p-3 border-t border-slate-800 flex gap-2">
+            <input id="chatInput" type="text" placeholder="Mesaj yazın..." autocomplete="off"
+              class="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+            <button id="sendChatBtn" type="submit"
+              class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white transition flex items-center justify-center">
+              <i data-lucide="send" class="w-4 h-4"></i>
+            </button>
+          </form>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- QR Kod Modal -->
+  <div id="qrModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-sm w-full p-5 shadow-2xl flex flex-col items-center gap-3">
+      <div class="w-full flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <i data-lucide="qr-code" class="w-4 h-4 text-indigo-400 shrink-0"></i>
+          <h2 id="qrModalTitle" class="text-sm font-semibold text-white truncate">Oda QR Kodu</h2>
+        </div>
+        <button id="closeQrModalBtn" type="button" title="Kapat"
+          class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div id="qrCanvasWrap" class="bg-white p-3 rounded-xl flex items-center justify-center min-h-[220px] w-full max-w-[260px]">
+        <p id="qrFallbackMsg" class="hidden text-xs text-slate-700 text-center px-2"></p>
+      </div>
+
+      <p class="text-[11px] text-slate-400 text-center leading-relaxed">
+        Oda kodu kısa olduğu için telefon kamerasıyla anında taranır.
+      </p>
+
+      <div class="w-full grid grid-cols-2 gap-2">
+        <button id="copyQrPayloadBtn" type="button"
+          class="py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-white flex items-center justify-center gap-1.5 transition">
+          <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+          <span>Kodu Kopyala</span>
+        </button>
+        <button id="downloadQrBtn" type="button"
+          class="py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white flex items-center justify-center gap-1.5 transition">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          <span>PNG İndir</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Bildirimi -->
+  <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white shadow-2xl"></div>
+
+  <script>
+    (function () {
+      // ŞİMDİLİK SADECE BU 2 HESAP GİRİŞ YAPABİLİR.
+      const ALLOWED_ACCOUNTS = [
+        { name: 'pether', password: '1234', role: 'user' },
+        { name: 'aysen', password: '1234', role: 'admin' }
+      ];
+
+      const FLOWER_GIFTS = {
+        rose: { id: 'rose', emoji: '🌹', name: 'Gül', colorClass: 'border-rose-400/50 bg-rose-950/85 text-rose-100' },
+        tulip: { id: 'tulip', emoji: '🌷', name: 'Lale', colorClass: 'border-pink-400/50 bg-pink-950/85 text-pink-100' },
+        daisy: { id: 'daisy', emoji: '🌼', name: 'Papatya', colorClass: 'border-amber-300/50 bg-amber-950/85 text-amber-100' },
+        sunflower: { id: 'sunflower', emoji: '🌻', name: 'Ayçiçeği', colorClass: 'border-yellow-400/50 bg-yellow-950/85 text-yellow-100' }
+      };
+
+      const PEER_PREFIX = 'hizli-vc-';
+
+      let currentUser = null;
+      let currentUserRole = null;
+      let pendingRoomCode = '';
+      let activeRoomCode = '';
+      let peer = null;
+      let dataConn = null;
+      let mediaCall = null;
+      let localStream = null;
+      let screenTrack = null;
+      let isMicMuted = false;
+      let isCamOff = false;
+      let timerInterval = null;
+      let callSeconds = 0;
+      let activeTab = 'connect';
+      let toastTimer = null;
+      let currentQrPayload = '';
+      let currentQrDataUrl = '';
+
+      const el = (id) => document.getElementById(id);
+
+      // Login DOM
+      const loginGate = el('loginGate');
+      const loginForm = el('loginForm');
+      const loginName = el('loginName');
+      const loginPassword = el('loginPassword');
+      const loginError = el('loginError');
+      const togglePassBtn = el('togglePassBtn');
+      const pendingRoomBanner = el('pendingRoomBanner');
+      const pendingRoomCodeLabel = el('pendingRoomCodeLabel');
+      const currentUserBadge = el('currentUserBadge');
+      const currentUserName = el('currentUserName');
+      const logoutBtn = el('logoutBtn');
+      const downloadSelfBtn = el('downloadSelfBtn');
+
+      // Video / Controls DOM
+      const localVideo = el('localVideo');
+      const remoteVideo = el('remoteVideo');
+      const localPlaceholder = el('localPlaceholder');
+      const remotePlaceholder = el('remotePlaceholder');
+      const giftOverlay = el('giftOverlay');
+      const giftBannerWrap = el('giftBannerWrap');
+      const statusDot = el('statusDot');
+      const statusText = el('statusText');
+      const callTimer = el('callTimer');
+
+      const startCamBtn = el('startCamBtn');
+      const toggleMicBtn = el('toggleMicBtn');
+      const toggleCamBtn = el('toggleCamBtn');
+      const shareScreenBtn = el('shareScreenBtn');
+      const hangupBtn = el('hangupBtn');
+
+      // Permissions DOM
+      const camPermBadge = el('camPermBadge');
+      const micPermBadge = el('micPermBadge');
+      const checkPermBtn = el('checkPermBtn');
+      const askCamOnlyBtn = el('askCamOnlyBtn');
+      const askMicOnlyBtn = el('askMicOnlyBtn');
+      const permHelpBox = el('permHelpBox');
+
+      // Room DOM
+      const createRoomBtn = el('createRoomBtn');
+      const roomInfoWrap = el('roomInfoWrap');
+      const createdRoomCode = el('createdRoomCode');
+      const roomLinkOutput = el('roomLinkOutput');
+      const copyRoomLinkBtn = el('copyRoomLinkBtn');
+      const qrRoomBtn = el('qrRoomBtn');
+      const joinRoomInput = el('joinRoomInput');
+      const joinRoomBtn = el('joinRoomBtn');
+
+      // Tabs / Chat / QR / Toast DOM
+      const tabConnect = el('tabConnect');
+      const tabChat = el('tabChat');
+      const panelConnect = el('panelConnect');
+      const panelChat = el('panelChat');
+      const unreadBadge = el('unreadBadge');
+      const chatMessages = el('chatMessages');
+      const chatForm = el('chatForm');
+      const chatInput = el('chatInput');
+      const qrModal = el('qrModal');
+      const qrModalTitle = el('qrModalTitle');
+      const closeQrModalBtn = el('closeQrModalBtn');
+      const qrCanvasWrap = el('qrCanvasWrap');
+      const qrFallbackMsg = el('qrFallbackMsg');
+      const copyQrPayloadBtn = el('copyQrPayloadBtn');
+      const downloadQrBtn = el('downloadQrBtn');
+      const toast = el('toast');
+
+      function showToast(msg) {
+        toast.textContent = msg;
+        toast.classList.remove('hidden');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.add('hidden'), 3200);
+      }
+
+      function setStatus(label, color) {
+        statusText.textContent = label;
+        statusDot.className = 'w-2 h-2 rounded-full ' + color;
+      }
+
+      function startTimer() {
+        if (timerInterval) return;
+        callSeconds = 0;
+        callTimer.textContent = '00:00';
+        callTimer.classList.remove('hidden');
+        timerInterval = setInterval(() => {
+          callSeconds++;
+          const m = String(Math.floor(callSeconds / 60)).padStart(2, '0');
+          const s = String(callSeconds % 60).padStart(2, '0');
+          callTimer.textContent = m + ':' + s;
+        }, 1000);
+      }
+
+      function stopTimer() {
+        if (timerInterval) clearInterval(timerInterval);
+        timerInterval = null;
+        callTimer.classList.add('hidden');
+      }
+
+      function generateRoomCode() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let code = '';
+        for (let i = 0; i < 6; i++) {
+          code += chars[Math.floor(Math.random() * chars.length)];
+        }
+        return 'ODA-' + code;
+      }
+
+      function extractRoomCode(raw) {
+        const text = (raw || '').trim();
+        if (!text) return '';
+        const match = text.match(/[#&?]oda=([A-Za-z0-9\-_]+)/i);
+        if (match) return match[1].toUpperCase();
+        return text.toUpperCase().replace(/[^A-Z0-9\-_]/g, '');
+      }
+
+      function buildRoomLink(roomCode) {
+        try {
+          const url = new URL(window.location.href);
+          const host = (url.hostname || '').toLowerCase();
+          const isPrivatePreview =
+            !host ||
+            host.includes('googleusercontent') ||
+            host.includes('usercontent') ||
+            host.includes('sandbox') ||
+            host.includes('localhost') ||
+            host === '127.0.0.1';
+          if ((url.protocol === 'https:' || url.protocol === 'http:') && !isPrivatePreview) {
+            url.hash = 'oda=' + roomCode;
+            return url.toString();
+          }
+        } catch (e) {}
+        return roomCode;
+      }
+
+      async function copyText(text) {
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+            showToast('Kopyalandı!');
+            return;
+          }
+        } catch (e) {}
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('Kopyalandı!');
+        } catch (e) {
+          showToast('Otomatik kopyalanamadı, metni seçip kopyalayın.');
+        }
+        document.body.removeChild(ta);
+      }
+
+      function switchTab(tab) {
+        activeTab = tab;
+        if (tab === 'connect') {
+          tabConnect.className = 'py-3 text-sm font-semibold text-indigo-400 border-b-2 border-indigo-500 bg-slate-900 flex items-center justify-center gap-1.5 transition';
+          tabChat.className = 'py-3 text-sm font-medium text-slate-400 hover:text-slate-200 border-b-2 border-transparent flex items-center justify-center gap-1.5 transition relative';
+          panelConnect.classList.remove('hidden');
+          panelChat.classList.add('hidden');
+          panelChat.classList.remove('flex');
+        } else {
+          tabChat.className = 'py-3 text-sm font-semibold text-indigo-400 border-b-2 border-indigo-500 bg-slate-900 flex items-center justify-center gap-1.5 transition relative';
+          tabConnect.className = 'py-3 text-sm font-medium text-slate-400 hover:text-slate-200 border-b-2 border-transparent flex items-center justify-center gap-1.5 transition';
+          panelConnect.classList.add('hidden');
+          panelChat.classList.remove('hidden');
+          panelChat.classList.add('flex');
+          unreadBadge.classList.add('hidden');
+        }
+      }
+
+      function appendMessage(sender, text, isSelf) {
+        if (chatMessages.children.length === 1 && chatMessages.firstElementChild.textContent.includes('Bağlantı kurulduğunda')) {
+          chatMessages.innerHTML = '';
+        }
+        const wrap = document.createElement('div');
+        wrap.className = 'flex flex-col ' + (isSelf ? 'items-end' : 'items-start');
+        const bubble = document.createElement('div');
+        bubble.className = 'max-w-[85%] rounded-2xl px-3.5 py-2 text-sm break-words ' +
+          (isSelf ? 'bg-indigo-600 text-white rounded-br-sm' : 'bg-slate-800 text-slate-100 rounded-bl-sm');
+        bubble.textContent = text;
+        const meta = document.createElement('span');
+        meta.className = 'text-[10px] text-slate-500 mt-0.5 px-1';
+        meta.textContent = sender;
+        wrap.appendChild(bubble);
+        wrap.appendChild(meta);
+        chatMessages.appendChild(wrap);
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+
+        if (!isSelf && activeTab !== 'chat') {
+          unreadBadge.classList.remove('hidden');
+        }
+      }
+
+      // ---- İzin Yönetimi ----
+      function setPermBadge(badgeEl, label, state) {
+        if (!badgeEl) return;
+        let text = label + ': ';
+        let cls = 'inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full border ';
+        if (state === 'granted') {
+          text += 'İzinli';
+          cls += 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35';
+        } else if (state === 'denied') {
+          text += 'Engelli';
+          cls += 'bg-rose-500/15 text-rose-300 border-rose-500/35';
+        } else if (state === 'prompt') {
+          text += 'Sorulacak';
+          cls += 'bg-amber-500/15 text-amber-300 border-amber-500/35';
+        } else {
+          text += 'Bilinmiyor';
+          cls += 'bg-slate-800 text-slate-300 border-slate-700';
+        }
+        badgeEl.className = cls;
+        badgeEl.textContent = text;
+      }
+
+      function showPermHelp(message) {
+        if (!permHelpBox) return;
+        if (!message) {
+          permHelpBox.classList.add('hidden');
+          permHelpBox.textContent = '';
+          return;
+        }
+        permHelpBox.textContent = message;
+        permHelpBox.classList.remove('hidden');
+      }
+
+      async function checkMediaPermissions() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          setPermBadge(camPermBadge, 'Kamera', 'denied');
+          setPermBadge(micPermBadge, 'Mikrofon', 'denied');
+          showPermHelp('Bu görünümde kamera ve mikrofon erişimi kapalı. Dosyayı "İndir (.html)" ile indirip Chrome, Edge veya Safari\'de açın (ya da https:// üzerine yükleyin).');
+          return;
+        }
+        if (!navigator.permissions || !navigator.permissions.query) {
+          setPermBadge(camPermBadge, 'Kamera', 'unknown');
+          setPermBadge(micPermBadge, 'Mikrofon', 'unknown');
+          return;
+        }
+        try {
+          const camStatus = await navigator.permissions.query({ name: 'camera' });
+          setPermBadge(camPermBadge, 'Kamera', camStatus.state);
+          camStatus.onchange = () => setPermBadge(camPermBadge, 'Kamera', camStatus.state);
+        } catch (e) {
+          setPermBadge(camPermBadge, 'Kamera', 'unknown');
+        }
+        try {
+          const micStatus = await navigator.permissions.query({ name: 'microphone' });
+          setPermBadge(micPermBadge, 'Mikrofon', micStatus.state);
+          micStatus.onchange = () => setPermBadge(micPermBadge, 'Mikrofon', micStatus.state);
+        } catch (e) {
+          setPermBadge(micPermBadge, 'Mikrofon', 'unknown');
+        }
+      }
+
+      function explainMediaError(err, kindLabel) {
+        const name = (err && err.name) ? err.name : '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          return kindLabel + ' izni reddedildi veya bu görünümde engellenmiş. Adres çubuğundan izin verin; önizlemedeyseniz dosyayı indirip tarayıcıda açın.';
+        }
+        if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          return 'Bağlı bir ' + kindLabel.toLowerCase() + ' bulunamadı.';
+        }
+        if (name === 'NotReadableError' || name === 'TrackStartError') {
+          return kindLabel + ' başka bir uygulama tarafından kullanılıyor olabilir.';
+        }
+        if (name === 'SecurityError') {
+          return 'Güvenlik politikası ' + kindLabel.toLowerCase() + ' erişimini engelledi. https:// üzerinden açın.';
+        }
+        return kindLabel + ' başlatılamadı: ' + ((err && err.message) ? err.message : 'Bilinmeyen hata');
+      }
+
+      function attachLocalTracks(stream) {
+        if (!localStream) localStream = new MediaStream();
+        stream.getTracks().forEach((track) => {
+          localStream.getTracks().filter((t) => t.kind === track.kind).forEach((old) => {
+            localStream.removeTrack(old);
+            old.stop();
+          });
+          localStream.addTrack(track);
+          if (mediaCall && mediaCall.peerConnection) {
+            const senders = mediaCall.peerConnection.getSenders();
+            const existing = senders.find((s) => s.track && s.track.kind === track.kind);
+            if (existing) {
+              existing.replaceTrack(track);
+            } else {
+              mediaCall.peerConnection.addTrack(track, localStream);
+            }
+          }
+        });
+        localVideo.srcObject = localStream;
+        const hasVideo = localStream.getVideoTracks().length > 0;
+        const hasAudio = localStream.getAudioTracks().length > 0;
+        if (hasVideo) {
+          localPlaceholder.classList.add('hidden');
+          toggleCamBtn.disabled = false;
+          shareScreenBtn.disabled = false;
+        }
+        if (hasAudio) {
+          toggleMicBtn.disabled = false;
+        }
+        if (hasVideo || hasAudio) {
+          hangupBtn.disabled = false;
+          if (hasVideo && hasAudio) {
+            startCamBtn.classList.add('hidden');
+          }
+        }
+      }
+
+      async function requestSingleMedia(kind) {
+        showPermHelp('');
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showPermHelp('Bu görünümde kamera/mikrofon izni desteklenmiyor. "İndir (.html)" ile indirip tarayıcıda açın.');
+          return;
+        }
+        const isVideo = kind === 'video';
+        const label = isVideo ? 'Kamera' : 'Mikrofon';
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia(isVideo ? { video: true } : { audio: true });
+          attachLocalTracks(stream);
+          showToast(label + ' açıldı!');
+          await checkMediaPermissions();
+        } catch (err) {
+          showPermHelp(explainMediaError(err, label));
+          showToast(label + ' açılamadı.');
+          await checkMediaPermissions();
+        }
+      }
+
+      async function ensureLocalMedia(silentIfMissing) {
+        showPermHelp('');
+        if (localStream && (localStream.getVideoTracks().length > 0 || localStream.getAudioTracks().length > 0)) {
+          return true;
+        }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          if (!silentIfMissing) {
+            showPermHelp('Bu görünümde kamera/mikrofon erişimi kapalı. Dosyayı indirip Chrome, Edge veya Safari\'de açın.');
+          }
+          return false;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+          attachLocalTracks(stream);
+          showToast('Kamera ve mikrofon hazır.');
+          await checkMediaPermissions();
+          return true;
+        } catch (err) {
+          let gotVideo = false;
+          let gotAudio = false;
+          let lastErr = err;
+          try {
+            const vStream = await navigator.mediaDevices.getUserMedia({ video: true });
+            attachLocalTracks(vStream);
+            gotVideo = true;
+          } catch (e1) { lastErr = e1; }
+          try {
+            const aStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            attachLocalTracks(aStream);
+            gotAudio = true;
+          } catch (e2) { if (!gotVideo) lastErr = e2; }
+
+          if (gotVideo && !gotAudio) {
+            showPermHelp('Kamera açıldı ancak mikrofon izni alınamadı.');
+          } else if (!gotVideo && gotAudio) {
+            showPermHelp('Mikrofon açıldı ancak kamera izni alınamadı.');
+          } else if (!silentIfMissing) {
+            showPermHelp(explainMediaError(lastErr, 'Kamera ve mikrofon'));
+          }
+          await checkMediaPermissions();
+          return gotVideo || gotAudio;
+        }
+      }
+
+      // ---- PeerJS Oda & Veri/Medya Yönetimi ----
+      function bindDataConnection(conn) {
+        dataConn = conn;
+        conn.on('open', () => {
+          setStatus('Bağlı', 'bg-emerald-400 pulse-dot');
+          hangupBtn.disabled = false;
+          startTimer();
+          showToast('Bağlantı kuruldu! Mesajlaşma ve hediyeler aktif.');
+        });
+        conn.on('data', (raw) => {
+          try {
+            const payload = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            if (payload && payload.type === 'gift' && FLOWER_GIFTS[payload.id]) {
+              const gift = FLOWER_GIFTS[payload.id];
+              const who = payload.sender || 'Karşı Taraf';
+              triggerGiftEffect(gift, false, who);
+              appendMessage(who, gift.emoji + ' ' + gift.name + ' hediye etti!', false);
+              return;
+            }
+            if (payload && payload.type === 'chat' && typeof payload.text === 'string') {
+              appendMessage(payload.sender || 'Karşı Taraf', payload.text, false);
+              return;
+            }
+          } catch (e) {}
+          appendMessage('Karşı Taraf', String(raw), false);
+        });
+        conn.on('close', () => {
+          setStatus('Bağlantı Kapandı', 'bg-slate-400');
+          remotePlaceholder.classList.remove('hidden');
+          stopTimer();
+        });
+      }
+
+      function bindMediaCall(call) {
+        mediaCall = call;
+        call.on('stream', (remoteStream) => {
+          remoteVideo.srcObject = remoteStream;
+          remotePlaceholder.classList.add('hidden');
+          setStatus('Bağlı', 'bg-emerald-400 pulse-dot');
+          hangupBtn.disabled = false;
+          startTimer();
+        });
+        call.on('close', () => {
+          remoteVideo.srcObject = null;
+          remotePlaceholder.classList.remove('hidden');
+          stopTimer();
+        });
+      }
+
+      function destroyPeer() {
+        if (dataConn) {
+          try { dataConn.close(); } catch (e) {}
+          dataConn = null;
+        }
+        if (mediaCall) {
+          try { mediaCall.close(); } catch (e) {}
+          mediaCall = null;
+        }
+        if (peer) {
+          try { peer.destroy(); } catch (e) {}
+          peer = null;
+        }
+      }
+
+      async function createRoom() {
+        if (typeof window.Peer !== 'function') {
+          showToast('Bağlantı kütüphanesi yüklenemedi. İnternet bağlantınızı kontrol edin.');
+          return;
+        }
+        destroyPeer();
+        setStatus('Oda açılıyor...', 'bg-amber-400 pulse-dot');
+        await ensureLocalMedia(true);
+
+        const roomCode = generateRoomCode();
+        activeRoomCode = roomCode;
+        const peerId = PEER_PREFIX + roomCode.toLowerCase();
+
+        peer = new window.Peer(peerId);
+
+        peer.on('open', () => {
+          createdRoomCode.textContent = roomCode;
+          roomLinkOutput.value = buildRoomLink(roomCode);
+          roomInfoWrap.classList.remove('hidden');
+          roomInfoWrap.classList.add('flex');
+          hangupBtn.disabled = false;
+          setStatus('Oda Açık', 'bg-indigo-400 pulse-dot');
+          showToast('Oda hazır! Linki veya kodu paylaşın.');
+        });
+
+        peer.on('connection', (conn) => {
+          bindDataConnection(conn);
+        });
+
+        peer.on('call', async (call) => {
+          await ensureLocalMedia(true);
+          call.answer(localStream || undefined);
+          bindMediaCall(call);
+          showToast('Karşı taraf odaya katıldı!');
+        });
+
+        peer.on('error', (err) => {
+          if (err && err.type === 'unavailable-id') {
+            createRoom();
+            return;
+          }
+          setStatus('Hata', 'bg-rose-500');
+          showToast('Bağlantı hatası: ' + (err && err.message ? err.message : 'Bilinmeyen hata'));
+        });
+      }
+
+      async function joinRoom(rawInput) {
+        const roomCode = extractRoomCode(rawInput);
+        if (!roomCode) {
+          showToast('Geçerli bir oda kodu veya linki girin.');
+          return;
+        }
+        if (typeof window.Peer !== 'function') {
+          showToast('Bağlantı kütüphanesi yüklenemedi. İnternet bağlantınızı kontrol edin.');
+          return;
+        }
+
+        destroyPeer();
+        activeRoomCode = roomCode;
+        joinRoomInput.value = roomCode;
+        setStatus('Bağlanıyor...', 'bg-amber-400 pulse-dot');
+        await ensureLocalMedia(true);
+
+        const hostPeerId = PEER_PREFIX + roomCode.toLowerCase();
+        peer = new window.Peer();
+
+        peer.on('open', () => {
+          const conn = peer.connect(hostPeerId, { reliable: true });
+          bindDataConnection(conn);
+
+          if (localStream) {
+            const call = peer.call(hostPeerId, localStream);
+            bindMediaCall(call);
+          } else {
+            // Kamera yoksa bile karşı görüntüyü alabilmek için boş stream ile ara
+            try {
+              const canvas = document.createElement('canvas');
+              canvas.width = 2;
+              canvas.height = 2;
+              const emptyStream = canvas.captureStream(1);
+              const call = peer.call(hostPeerId, emptyStream);
+              bindMediaCall(call);
+            } catch (e) {}
+          }
+          hangupBtn.disabled = false;
+          showToast(roomCode + ' odasına bağlanılıyor...');
+        });
+
+        peer.on('call', (call) => {
+          call.answer(localStream || undefined);
+          bindMediaCall(call);
+        });
+
+        peer.on('error', (err) => {
+          setStatus('Hata', 'bg-rose-500');
+          if (err && err.type === 'peer-unavailable') {
+            showToast('Oda bulunamadı. Ev sahibinin odayı açık tuttuğundan emin olun.');
+          } else {
+            showToast('Odaya bağlanılamadı: ' + (err && err.message ? err.message : 'Hata'));
+          }
+        });
+      }
+
+      function resetCall() {
+        destroyPeer();
+        if (screenTrack) {
+          screenTrack.stop();
+          screenTrack = null;
+        }
+        if (localStream) {
+          localStream.getTracks().forEach((t) => t.stop());
+          localStream = null;
+        }
+        localVideo.srcObject = null;
+        remoteVideo.srcObject = null;
+        localPlaceholder.classList.remove('hidden');
+        remotePlaceholder.classList.remove('hidden');
+        startCamBtn.classList.remove('hidden');
+        toggleMicBtn.disabled = true;
+        toggleCamBtn.disabled = true;
+        shareScreenBtn.disabled = true;
+        hangupBtn.disabled = true;
+        roomInfoWrap.classList.add('hidden');
+        roomInfoWrap.classList.remove('flex');
+        isMicMuted = false;
+        isCamOff = false;
+        activeRoomCode = '';
+        stopTimer();
+        setStatus('Hazır', 'bg-slate-400');
+        showToast('Görüşme sonlandırıldı.');
+      }
+
+      // ---- Çiçek Hediyeleri ----
+      function triggerGiftEffect(gift, fromSelf, senderName) {
+        if (!giftOverlay || !gift) return;
+        const count = 8;
+        for (let i = 0; i < count; i++) {
+          const p = document.createElement('span');
+          p.className = 'gift-particle';
+          p.textContent = gift.emoji;
+          const leftPct = 15 + Math.random() * 70;
+          const drift = Math.round((Math.random() - 0.5) * 90);
+          const dur = (1.8 + Math.random() * 0.9).toFixed(2);
+          const size = Math.round(28 + Math.random() * 20);
+          p.style.left = leftPct + '%';
+          p.style.fontSize = size + 'px';
+          p.style.setProperty('--drift', drift + 'px');
+          p.style.setProperty('--dur', dur + 's');
+          p.style.animationDelay = (i * 0.08).toFixed(2) + 's';
+          giftOverlay.appendChild(p);
+          setTimeout(() => p.remove(), 3200);
+        }
+
+        if (giftBannerWrap) {
+          giftBannerWrap.innerHTML = '';
+          const banner = document.createElement('div');
+          banner.className = 'gift-banner-anim absolute left-1/2 -translate-x-1/2 whitespace-nowrap px-4 py-1.5 rounded-full border backdrop-blur-md text-xs sm:text-sm font-semibold shadow-xl flex items-center gap-2 ' + gift.colorClass;
+          const emojiSpan = document.createElement('span');
+          emojiSpan.textContent = gift.emoji;
+          emojiSpan.className = 'text-base leading-none';
+          const textSpan = document.createElement('span');
+          textSpan.textContent = fromSelf
+            ? gift.name + ' gönderildi!'
+            : (senderName || 'Karşı taraf') + ': ' + gift.name + ' hediyesi!';
+          banner.appendChild(emojiSpan);
+          banner.appendChild(textSpan);
+          giftBannerWrap.appendChild(banner);
+          setTimeout(() => {
+            if (banner.parentNode === giftBannerWrap) banner.remove();
+          }, 2600);
+        }
+      }
+
+      function sendGift(giftId) {
+        const gift = FLOWER_GIFTS[giftId];
+        if (!gift) return;
+        const sender = currentUser || 'Sen';
+        if (dataConn && dataConn.open) {
+          dataConn.send({ type: 'gift', id: gift.id, emoji: gift.emoji, name: gift.name, sender: sender });
+          appendMessage(sender, gift.emoji + ' ' + gift.name + ' hediye ettin!', true);
+          showToast(gift.emoji + ' ' + gift.name + ' karşı tarafa gönderildi!');
+        } else {
+          showToast(gift.emoji + ' ' + gift.name + ' önizlemesi (odaya bağlanınca karşı ekranda çıkar).');
+        }
+        triggerGiftEffect(gift, true, sender);
+      }
+
+      // ---- QR Modal ----
+      function openQrModal(title, payload) {
+        currentQrPayload = (payload || '').trim();
+        currentQrDataUrl = '';
+        qrModalTitle.textContent = title;
+        qrFallbackMsg.classList.add('hidden');
+        Array.from(qrCanvasWrap.children).forEach((child) => {
+          if (child !== qrFallbackMsg) child.remove();
+        });
+        if (!currentQrPayload) {
+          showToast('Önce oda oluşturun.');
+          return;
+        }
+        if (typeof window.qrcode !== 'function') {
+          qrFallbackMsg.textContent = 'QR kütüphanesi yüklenemedi.';
+          qrFallbackMsg.classList.remove('hidden');
+          downloadQrBtn.disabled = true;
+        } else {
+          try {
+            const qr = window.qrcode(0, 'M');
+            qr.addData(currentQrPayload);
+            qr.make();
+            const dataUrl = qr.createDataURL(6, 8);
+            currentQrDataUrl = dataUrl;
+            const img = document.createElement('img');
+            img.src = dataUrl;
+            img.alt = title;
+            img.className = 'w-full max-w-[230px] h-auto rounded';
+            qrCanvasWrap.appendChild(img);
+            downloadQrBtn.disabled = false;
+          } catch (e) {
+            qrFallbackMsg.textContent = 'QR oluşturulamadı. Kodu kopyalayarak paylaşabilirsiniz.';
+            qrFallbackMsg.classList.remove('hidden');
+            downloadQrBtn.disabled = true;
+          }
+        }
+        qrModal.classList.remove('hidden');
+        qrModal.classList.add('flex');
+      }
+
+      function closeQrModal() {
+        qrModal.classList.add('hidden');
+        qrModal.classList.remove('flex');
+      }
+
+      // ---- Event Listeners ----
+      togglePassBtn.addEventListener('click', () => {
+        const isPass = loginPassword.type === 'password';
+        loginPassword.type = isPass ? 'text' : 'password';
+        togglePassBtn.innerHTML = isPass
+          ? '<i data-lucide="eye-off" class="w-4 h-4"></i>'
+          : '<i data-lucide="eye" class="w-4 h-4"></i>';
+        if (window.lucide && window.lucide.createIcons) window.lucide.createIcons();
+      });
+
+      loginForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const enteredName = loginName.value.trim();
+        const enteredPass = loginPassword.value;
+        const matched = ALLOWED_ACCOUNTS.find(
+          (acc) => acc.name.toLowerCase() === enteredName.toLowerCase() && acc.password === enteredPass
+        );
+        if (!matched) {
+          loginError.textContent = 'Kullanıcı adı veya şifre hatalı.';
+          loginError.classList.remove('hidden');
+          return;
+        }
+        currentUser = matched.name;
+        currentUserRole = matched.role || 'user';
+        loginError.classList.add('hidden');
+        loginGate.classList.add('hidden');
+        currentUserName.textContent = currentUserRole === 'admin' ? currentUser + ' (Admin)' : currentUser;
+        currentUserBadge.classList.remove('hidden');
+        currentUserBadge.classList.add('inline-flex');
+        logoutBtn.classList.remove('hidden');
+        logoutBtn.classList.add('inline-flex');
+        loginPassword.value = '';
+        showToast('Hoş geldin, ' + currentUser + '!');
+
+        // Link ile geldiyse izinleri sorup doğrudan odaya bağlan
+        if (pendingRoomCode) {
+          const target = pendingRoomCode;
+          pendingRoomCode = '';
+          joinRoomInput.value = target;
+          await joinRoom(target);
+        }
+      });
+
+      logoutBtn.addEventListener('click', () => {
+        resetCall();
+        currentUser = null;
+        currentUserRole = null;
+        currentUserBadge.classList.add('hidden');
+        currentUserBadge.classList.remove('inline-flex');
+        logoutBtn.classList.add('hidden');
+        logoutBtn.classList.remove('inline-flex');
+        loginName.value = '';
+        loginPassword.value = '';
+        loginError.classList.add('hidden');
+        loginGate.classList.remove('hidden');
+      });
+
+      tabConnect.addEventListener('click', () => switchTab('connect'));
+      tabChat.addEventListener('click', () => switchTab('chat'));
+      checkPermBtn.addEventListener('click', checkMediaPermissions);
+      askCamOnlyBtn.addEventListener('click', () => requestSingleMedia('video'));
+      askMicOnlyBtn.addEventListener('click', () => requestSingleMedia('audio'));
+      startCamBtn.addEventListener('click', () => ensureLocalMedia(false));
+      hangupBtn.addEventListener('click', resetCall);
+
+      toggleMicBtn.addEventListener('click', () => {
+        if (!localStream) return;
+        isMicMuted = !isMicMuted;
+        localStream.getAudioTracks().forEach((t) => (t.enabled = !isMicMuted));
+        toggleMicBtn.classList.toggle('bg-rose-600/80', isMicMuted);
+        toggleMicBtn.classList.toggle('border-rose-500', isMicMuted);
+        showToast(isMicMuted ? 'Mikrofon kapatıldı.' : 'Mikrofon açıldı.');
+      });
+
+      toggleCamBtn.addEventListener('click', () => {
+        if (!localStream) return;
+        isCamOff = !isCamOff;
+        localStream.getVideoTracks().forEach((t) => (t.enabled = !isCamOff));
+        localPlaceholder.classList.toggle('hidden', !isCamOff);
+        toggleCamBtn.classList.toggle('bg-rose-600/80', isCamOff);
+        toggleCamBtn.classList.toggle('border-rose-500', isCamOff);
+        showToast(isCamOff ? 'Kamera kapatıldı.' : 'Kamera açıldı.');
+      });
+
+      shareScreenBtn.addEventListener('click', async () => {
+        try {
+          if (screenTrack) {
+            screenTrack.stop();
+            screenTrack = null;
+            const camTrack = localStream ? localStream.getVideoTracks()[0] : null;
+            if (mediaCall && mediaCall.peerConnection && camTrack) {
+              const sender = mediaCall.peerConnection.getSenders().find((s) => s.track && s.track.kind === 'video');
+              if (sender) await sender.replaceTrack(camTrack);
+            }
+            if (localStream) localVideo.srcObject = localStream;
+            localVideo.classList.add('mirror');
+            showToast('Ekran paylaşımı durduruldu.');
+            return;
+          }
+          const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+          screenTrack = displayStream.getVideoTracks()[0];
+          if (mediaCall && mediaCall.peerConnection) {
+            const sender = mediaCall.peerConnection.getSenders().find((s) => s.track && s.track.kind === 'video');
+            if (sender) await sender.replaceTrack(screenTrack);
+          }
+          localVideo.srcObject = displayStream;
+          localVideo.classList.remove('mirror');
+          screenTrack.onended = () => {
+            if (screenTrack) shareScreenBtn.click();
+          };
+          showToast('Ekran paylaşılıyor.');
+        } catch (err) {
+          showToast('Ekran paylaşımı başlatılamadı.');
+        }
+      });
+
+      createRoomBtn.addEventListener('click', createRoom);
+      copyRoomLinkBtn.addEventListener('click', () => copyText(roomLinkOutput.value));
+      qrRoomBtn.addEventListener('click', () => openQrModal('Oda QR Kodu (' + activeRoomCode + ')', roomLinkOutput.value));
+      joinRoomBtn.addEventListener('click', () => joinRoom(joinRoomInput.value));
+      closeQrModalBtn.addEventListener('click', closeQrModal);
+      qrModal.addEventListener('click', (e) => {
+        if (e.target === qrModal) closeQrModal();
+      });
+      copyQrPayloadBtn.addEventListener('click', () => copyText(currentQrPayload));
+      downloadQrBtn.addEventListener('click', () => {
+        if (!currentQrDataUrl) return;
+        const a = document.createElement('a');
+        a.href = currentQrDataUrl;
+        a.download = (activeRoomCode || 'oda') + '-qr.png';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        showToast('QR PNG olarak indiriliyor.');
+      });
+
+      document.querySelectorAll('.gift-btn').forEach((btn) => {
+        btn.addEventListener('click', () => sendGift(btn.dataset.gift));
+      });
+
+      chatForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const text = chatInput.value.trim();
+        if (!text) return;
+        const sender = currentUser || 'Sen';
+        if (dataConn && dataConn.open) {
+          dataConn.send({ type: 'chat', text: text, sender: sender });
+          appendMessage(sender, text, true);
+          chatInput.value = '';
+        } else {
+          showToast('Mesaj göndermek için önce odaya bağlanın.');
+        }
+      });
+
+      downloadSelfBtn.addEventListener('click', () => {
+        try {
+          const html = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+          const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = 'hizli-video-chat.html';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+          showToast('Dosya indiriliyor...');
+        } catch (e) {
+          showToast('İndirme başlatılamadı.');
+        }
+      });
+
+      // Sayfa oda linkiyle açıldıysa (#oda=ODA-XXXXXX) girişte göster ve giriş sonrası otomatik bağlan
+      try {
+        const hash = window.location.hash || '';
+        const match = hash.match(/oda=([A-Za-z0-9\-_]+)/i);
+        if (match) {
+          pendingRoomCode = match[1].toUpperCase();
+          pendingRoomCodeLabel.textContent = pendingRoomCode;
+          pendingRoomBanner.classList.remove('hidden');
+          joinRoomInput.value = pendingRoomCode;
+        }
+      } catch (e) {}
+
+      checkMediaPermissions();
+
+      if (window.lucide && window.lucide.createIcons) {
+        window.lucide.createIcons();
+      }
+    })();
+  </script>
+</body>
+</html>
