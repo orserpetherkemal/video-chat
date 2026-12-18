@@ -178,6 +178,23 @@
   <!-- Ana İçerik -->
   <main class="flex-1 max-w-6xl w-full mx-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
 
+    <!-- Kalıcı Hata / Durum Bilgi Çubuğu -->
+    <div id="errorBanner" class="hidden lg:col-span-12 bg-rose-500/15 border border-rose-500/40 text-rose-100 rounded-2xl px-4 py-3 flex items-start justify-between gap-3 text-xs sm:text-sm">
+      <div class="flex items-start gap-2.5 min-w-0">
+        <i data-lucide="alert-circle" class="w-4 h-4 text-rose-400 shrink-0 mt-0.5"></i>
+        <div class="min-w-0">
+          <p class="font-semibold text-rose-200">Bağlantı Hatası</p>
+          <p id="errorBannerText" class="text-xs text-rose-100/90 mt-0.5 break-words"></p>
+        </div>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="retryJoinBtn" type="button" class="hidden px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium transition">Tekrar Dene</button>
+        <button id="closeErrorBannerBtn" type="button" title="Kapat" class="p-1 rounded-lg hover:bg-rose-500/20 text-rose-200 transition">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+
     <!-- Sol: Video Alanı -->
     <section class="lg:col-span-8 flex flex-col gap-3">
       <div class="relative bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden aspect-video shadow-2xl">
@@ -185,7 +202,7 @@
         <video id="remoteVideo" autoplay playsinline class="w-full h-full object-cover bg-slate-900"></video>
 
         <!-- Bağlantı Bekleme Placeholder -->
-        <div id="remotePlaceholder" class="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/50">
+        <div id="remotePlaceholder" class="absolute inset-0 flex flex-col items-center justify-center p-4 pb-24 sm:p-6 text-center bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/50">
           <div class="w-16 h-16 rounded-2xl bg-slate-800/80 border border-slate-700 flex items-center justify-center mb-3">
             <i data-lucide="users" class="w-8 h-8 text-indigo-400"></i>
           </div>
@@ -329,6 +346,30 @@
 
         <!-- Tek Adımlık Oda Sekmesi -->
         <div id="panelConnect" class="p-4 flex flex-col gap-4 overflow-y-auto">
+
+          <!-- Sabit 2 Kişilik Tek Tık Arama (Oda Kodu Gerektirmez) -->
+          <div class="bg-gradient-to-br from-emerald-950/70 to-slate-950/80 border border-emerald-500/40 rounded-xl p-3.5 flex flex-col gap-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold uppercase tracking-wide text-emerald-300">Doğrudan Ara (Önerilen)</span>
+              <span class="text-[11px] text-emerald-300/80">Kodsuz</span>
+            </div>
+            <p id="directCallDesc" class="text-[11px] text-slate-300 leading-relaxed">
+              İkiniz de aynı siteye giriş yapın. Aşağıdaki butona basmanız yeterli; oda kodu kopyalamaya gerek yok.
+            </p>
+            <div class="grid grid-cols-1 gap-2">
+              <button id="directCallBtn" type="button"
+                class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/20">
+                <i data-lucide="phone-call" class="w-4 h-4"></i>
+                <span id="directCallBtnText">Karşı Tarafı Ara</span>
+              </button>
+              <button id="copyMyDirectLinkBtn" type="button"
+                class="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-emerald-500/35 text-emerald-200 text-xs font-medium transition flex items-center justify-center gap-1.5">
+                <i data-lucide="link" class="w-3.5 h-3.5"></i>
+                <span>Oda Linkimi Kopyala</span>
+              </button>
+            </div>
+            <p id="directOnlineHint" class="text-[11px] text-slate-400 text-center">Giriş yapıldığında otomatik çevrimiçi olunur.</p>
+          </div>
 
           <!-- Oda Oluştur (Admin / Ev Sahibi) -->
           <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-3.5 flex flex-col gap-2.5">
@@ -544,7 +585,111 @@
       const permHelpBox = el('permHelpBox');
 
       // Room DOM
+      const directCallBtn = el('directCallBtn');
+      const directCallBtnText = el('directCallBtnText');
+      const directOnlineHint = el('directOnlineHint');
+      const copyMyDirectLinkBtn = el('copyMyDirectLinkBtn');
+      let pendingDirectTarget = '';
       const createRoomBtn = el('createRoomBtn');
+      let directPeer = null;
+
+      function getDirectPeerId(name) {
+        return 'hizli-vc-user-' + String(name || '').toLowerCase().trim();
+      }
+
+      function getOtherUserName() {
+        if (!currentUser) return '';
+        return currentUser.toLowerCase() === 'aysen' ? 'pether' : 'aysen';
+      }
+
+      function registerDirectPresence() {
+        if (!currentUser || typeof window.Peer !== 'function') return;
+        const myId = getDirectPeerId(currentUser);
+        const otherName = getOtherUserName();
+        if (directCallBtnText) {
+          directCallBtnText.textContent = otherName + ' ile Görüşme Başlat';
+        }
+        if (directPeer && !directPeer.destroyed) {
+          if (directPeer.disconnected) {
+            try { directPeer.reconnect(); } catch (e) {}
+          }
+          return;
+        }
+        directPeer = new window.Peer(myId, PEER_CONFIG);
+        directPeer.on('open', () => {
+          if (directOnlineHint) directOnlineHint.textContent = 'Çevrimiçi: ' + currentUser + ' (aranmaya hazır)';
+        });
+        directPeer.on('connection', (conn) => {
+          hideErrorBanner();
+          bindDataConnection(conn);
+        });
+        directPeer.on('call', async (call) => {
+          hideErrorBanner();
+          await ensureLocalMedia(true);
+          call.answer(localStream || makeEmptyStream());
+          bindMediaCall(call);
+          showToast((call.peer || 'Karşı taraf') + ' aramaya bağlandı!');
+        });
+        directPeer.on('disconnected', () => {
+          if (directOnlineHint) directOnlineHint.textContent = 'Bağlantı yenileniyor...';
+          setTimeout(() => {
+            if (directPeer && directPeer.disconnected && !directPeer.destroyed) {
+              try { directPeer.reconnect(); } catch (e) {}
+            }
+          }, 1500);
+        });
+        directPeer.on('error', (err) => {
+          const type = (err && err.type) ? err.type : '';
+          if (type === 'unavailable-id') {
+            if (directOnlineHint) directOnlineHint.textContent = currentUser + ' başka sekmede zaten açık olabilir.';
+            return;
+          }
+          if (type === 'peer-unavailable') {
+            setStatus('Hata', 'bg-rose-500');
+            showErrorBanner(otherName + ' şu an sayfada çevrimiçi görünmüyor. Karşı tarafın da siteyi açıp giriş yaptığından emin olun.', true);
+            return;
+          }
+          setStatus('Hata', 'bg-rose-500');
+          showErrorBanner('Doğrudan arama hatası: ' + (type ? '[' + type + '] ' : '') + (err && err.message ? err.message : 'Bilinmeyen hata'), true);
+        });
+      }
+
+      async function startDirectCall(explicitTarget) {
+        hideErrorBanner();
+        if (!currentUser) {
+          showToast('Önce giriş yapın.');
+          return;
+        }
+        const otherName = (typeof explicitTarget === 'string' && explicitTarget.trim())
+          ? explicitTarget.trim().toLowerCase()
+          : getOtherUserName();
+        const targetId = getDirectPeerId(otherName);
+        registerDirectPresence();
+        if (!directPeer) {
+          showErrorBanner('Bağlantı servisi hazır değil. Sayfayı yenileyip tekrar deneyin.', false);
+          return;
+        }
+        setStatus(otherName + ' aranıyor...', 'bg-amber-400 pulse-dot');
+        await ensureLocalMedia(true);
+
+        const doCall = () => {
+          const conn = directPeer.connect(targetId, { reliable: true });
+          bindDataConnection(conn);
+          const streamToSend = localStream || makeEmptyStream();
+          if (streamToSend) {
+            const call = directPeer.call(targetId, streamToSend);
+            bindMediaCall(call);
+          }
+          hangupBtn.disabled = false;
+          showToast(otherName + ' aranıyor...');
+        };
+
+        if (directPeer.open) {
+          doCall();
+        } else {
+          directPeer.once('open', doCall);
+        }
+      }
       const roomInfoWrap = el('roomInfoWrap');
       const createdRoomCode = el('createdRoomCode');
       const roomLinkOutput = el('roomLinkOutput');
@@ -570,6 +715,44 @@
       const copyQrPayloadBtn = el('copyQrPayloadBtn');
       const downloadQrBtn = el('downloadQrBtn');
       const toast = el('toast');
+      const errorBanner = el('errorBanner');
+      const errorBannerText = el('errorBannerText');
+      const retryJoinBtn = el('retryJoinBtn');
+      const closeErrorBannerBtn = el('closeErrorBannerBtn');
+
+      const PEER_CONFIG = {
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:stun2.l.google.com:19302' }
+          ]
+        }
+      };
+
+      function showErrorBanner(msg, showRetry) {
+        if (!errorBanner || !errorBannerText) return;
+        errorBannerText.textContent = msg;
+        errorBanner.classList.remove('hidden');
+        if (retryJoinBtn) retryJoinBtn.classList.toggle('hidden', !showRetry);
+      }
+
+      function hideErrorBanner() {
+        if (!errorBanner) return;
+        errorBanner.classList.add('hidden');
+        if (retryJoinBtn) retryJoinBtn.classList.add('hidden');
+      }
+
+      function makeEmptyStream() {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = 2;
+          canvas.height = 2;
+          return canvas.captureStream(1);
+        } catch (e) {
+          return undefined;
+        }
+      }
 
       function showToast(msg) {
         toast.textContent = msg;
@@ -947,8 +1130,10 @@
       }
 
       async function createRoom() {
+        hideErrorBanner();
         if (typeof window.Peer !== 'function') {
-          showToast('Bağlantı kütüphanesi yüklenemedi. İnternet bağlantınızı kontrol edin.');
+          setStatus('Hata', 'bg-rose-500');
+          showErrorBanner('PeerJS bağlantı kütüphanesi yüklenemedi. İnternet bağlantınızı veya reklam engelleyiciyi kontrol edip sayfayı yenileyin.', false);
           return;
         }
         destroyPeer();
@@ -959,9 +1144,10 @@
         activeRoomCode = roomCode;
         const peerId = PEER_PREFIX + roomCode.toLowerCase();
 
-        peer = new window.Peer(peerId);
+        peer = new window.Peer(peerId, PEER_CONFIG);
 
         peer.on('open', () => {
+          hideErrorBanner();
           createdRoomCode.textContent = roomCode;
           roomLinkOutput.value = buildRoomLink(roomCode);
           roomInfoWrap.classList.remove('hidden');
@@ -972,12 +1158,14 @@
         });
 
         peer.on('connection', (conn) => {
+          hideErrorBanner();
           bindDataConnection(conn);
         });
 
         peer.on('call', async (call) => {
+          hideErrorBanner();
           await ensureLocalMedia(true);
-          call.answer(localStream || undefined);
+          call.answer(localStream || makeEmptyStream());
           bindMediaCall(call);
           showToast('Karşı taraf odaya katıldı!');
         });
@@ -988,18 +1176,23 @@
             return;
           }
           setStatus('Hata', 'bg-rose-500');
-          showToast('Bağlantı hatası: ' + (err && err.message ? err.message : 'Bilinmeyen hata'));
+          const detail = (err && err.type ? '[' + err.type + '] ' : '') + (err && err.message ? err.message : 'Bilinmeyen bağlantı hatası');
+          showErrorBanner('Oda açılamadı: ' + detail, false);
+          showToast('Bağlantı hatası: ' + detail);
         });
       }
 
-      async function joinRoom(rawInput) {
+      async function joinRoom(rawInput, retryCount) {
+        const attempt = typeof retryCount === 'number' ? retryCount : 0;
         const roomCode = extractRoomCode(rawInput);
         if (!roomCode) {
           showToast('Geçerli bir oda kodu veya linki girin.');
           return;
         }
+        hideErrorBanner();
         if (typeof window.Peer !== 'function') {
-          showToast('Bağlantı kütüphanesi yüklenemedi. İnternet bağlantınızı kontrol edin.');
+          setStatus('Hata', 'bg-rose-500');
+          showErrorBanner('PeerJS bağlantı kütüphanesi yüklenemedi. İnternet bağlantınızı kontrol edip sayfayı yenileyin.', true);
           return;
         }
 
@@ -1010,41 +1203,39 @@
         await ensureLocalMedia(true);
 
         const hostPeerId = PEER_PREFIX + roomCode.toLowerCase();
-        peer = new window.Peer();
+        peer = new window.Peer(PEER_CONFIG);
 
         peer.on('open', () => {
           const conn = peer.connect(hostPeerId, { reliable: true });
           bindDataConnection(conn);
 
-          if (localStream) {
-            const call = peer.call(hostPeerId, localStream);
+          const streamToSend = localStream || makeEmptyStream();
+          if (streamToSend) {
+            const call = peer.call(hostPeerId, streamToSend);
             bindMediaCall(call);
-          } else {
-            // Kamera yoksa bile karşı görüntüyü alabilmek için boş stream ile ara
-            try {
-              const canvas = document.createElement('canvas');
-              canvas.width = 2;
-              canvas.height = 2;
-              const emptyStream = canvas.captureStream(1);
-              const call = peer.call(hostPeerId, emptyStream);
-              bindMediaCall(call);
-            } catch (e) {}
           }
           hangupBtn.disabled = false;
           showToast(roomCode + ' odasına bağlanılıyor...');
         });
 
         peer.on('call', (call) => {
-          call.answer(localStream || undefined);
+          call.answer(localStream || makeEmptyStream());
           bindMediaCall(call);
         });
 
         peer.on('error', (err) => {
+          const type = (err && err.type) ? err.type : '';
+          if (type === 'peer-unavailable' && attempt < 2) {
+            setStatus('Tekrar deneniyor...', 'bg-amber-400 pulse-dot');
+            setTimeout(() => joinRoom(roomCode, attempt + 1), 1800);
+            return;
+          }
           setStatus('Hata', 'bg-rose-500');
-          if (err && err.type === 'peer-unavailable') {
-            showToast('Oda bulunamadı. Ev sahibinin odayı açık tuttuğundan emin olun.');
+          if (type === 'peer-unavailable') {
+            showErrorBanner('Oda bulunamadı (' + roomCode + '). Ev sahibi odayı henüz açmamış, kapatmış veya ekranı arka plana almış olabilir.', true);
           } else {
-            showToast('Odaya bağlanılamadı: ' + (err && err.message ? err.message : 'Hata'));
+            const detail = (type ? '[' + type + '] ' : '') + (err && err.message ? err.message : 'Bilinmeyen hata');
+            showErrorBanner('Odaya bağlanılamadı: ' + detail, true);
           }
         });
       }
@@ -1211,9 +1402,15 @@
         logoutBtn.classList.add('inline-flex');
         loginPassword.value = '';
         showToast('Hoş geldin, ' + currentUser + '!');
+        registerDirectPresence();
 
-        // Link ile geldiyse izinleri sorup doğrudan odaya bağlan
-        if (pendingRoomCode) {
+        // Sabit kullanıcı linki ile geldiyse (#ara=aysen) doğrudan ara
+        if (pendingDirectTarget) {
+          const targetName = pendingDirectTarget;
+          pendingDirectTarget = '';
+          setTimeout(() => startDirectCall(targetName), 500);
+        } else if (pendingRoomCode) {
+          // Oda linki ile geldiyse izinleri sorup doğrudan odaya bağlan
           const target = pendingRoomCode;
           pendingRoomCode = '';
           joinRoomInput.value = target;
@@ -1223,6 +1420,10 @@
 
       logoutBtn.addEventListener('click', () => {
         resetCall();
+        if (directPeer) {
+          try { directPeer.destroy(); } catch (e) {}
+          directPeer = null;
+        }
         currentUser = null;
         currentUserRole = null;
         currentUserBadge.classList.add('hidden');
@@ -1294,10 +1495,40 @@
         }
       });
 
+      if (directCallBtn) {
+        directCallBtn.addEventListener('click', () => startDirectCall());
+      }
+      if (copyMyDirectLinkBtn) {
+        copyMyDirectLinkBtn.addEventListener('click', () => {
+          if (!currentUser) {
+            showToast('Önce giriş yapın.');
+            return;
+          }
+          try {
+            const url = new URL(window.location.href);
+            url.hash = 'ara=' + encodeURIComponent(currentUser.toLowerCase());
+            copyText(url.toString());
+            showToast('Sabit oda linkin kopyalandı!');
+          } catch (e) {
+            copyText('#ara=' + currentUser.toLowerCase());
+          }
+        });
+      }
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && currentUser) {
+          registerDirectPresence();
+        }
+      });
       createRoomBtn.addEventListener('click', createRoom);
       copyRoomLinkBtn.addEventListener('click', () => copyText(roomLinkOutput.value));
       qrRoomBtn.addEventListener('click', () => openQrModal('Oda QR Kodu (' + activeRoomCode + ')', roomLinkOutput.value));
-      joinRoomBtn.addEventListener('click', () => joinRoom(joinRoomInput.value));
+      joinRoomBtn.addEventListener('click', () => joinRoom(joinRoomInput.value, 0));
+      if (retryJoinBtn) {
+        retryJoinBtn.addEventListener('click', () => joinRoom(activeRoomCode || joinRoomInput.value, 0));
+      }
+      if (closeErrorBannerBtn) {
+        closeErrorBannerBtn.addEventListener('click', hideErrorBanner);
+      }
       closeQrModalBtn.addEventListener('click', closeQrModal);
       qrModal.addEventListener('click', (e) => {
         if (e.target === qrModal) closeQrModal();
@@ -1352,8 +1583,13 @@
       // Sayfa oda linkiyle açıldıysa (#oda=ODA-XXXXXX) girişte göster ve giriş sonrası otomatik bağlan
       try {
         const hash = window.location.hash || '';
+        const directMatch = hash.match(/ara=([A-Za-z0-9\-_]+)/i);
         const match = hash.match(/oda=([A-Za-z0-9\-_]+)/i);
-        if (match) {
+        if (directMatch) {
+          pendingDirectTarget = directMatch[1].toLowerCase();
+          pendingRoomCodeLabel.textContent = pendingDirectTarget + ' odası';
+          pendingRoomBanner.classList.remove('hidden');
+        } else if (match) {
           pendingRoomCode = match[1].toUpperCase();
           pendingRoomCodeLabel.textContent = pendingRoomCode;
           pendingRoomBanner.classList.remove('hidden');
